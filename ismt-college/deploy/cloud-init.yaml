@@ -1,0 +1,54 @@
+#cloud-config
+# Runs once on every VM Scale Set instance at first boot.
+# Placeholders (__REPO_URL__, __STRESS_KEY__, __REGION__) are filled in by azure-setup.sh.
+package_update: true
+packages:
+  - git
+  - curl
+  - ca-certificates
+
+write_files:
+  - path: /opt/bootstrap-ismt.sh
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      set -euxo pipefail
+      curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+      apt-get install -y nodejs
+      rm -rf /opt/ismt && git clone --depth 1 "__REPO_URL__" /opt/ismt
+      cd /opt/ismt
+      npm ci
+      npm run build
+      # Standalone output needs static assets copied next to server.js
+      cp -r .next/static .next/standalone/.next/static
+      [ -d public ] && cp -r public .next/standalone/public || true
+      chown -R www-data:www-data /opt/ismt
+      systemctl daemon-reload
+      systemctl enable --now ismt-web
+
+  - path: /etc/systemd/system/ismt-web.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=ISMT College Next.js website
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      User=www-data
+      WorkingDirectory=/opt/ismt/.next/standalone
+      Environment=NODE_ENV=production
+      Environment=PORT=3000
+      Environment=HOSTNAME=0.0.0.0
+      Environment=AZURE_REGION=__REGION__
+      Environment=ENABLE_STRESS=true
+      Environment=STRESS_KEY=__STRESS_KEY__
+      ExecStart=/usr/bin/node server.js
+      Restart=always
+      RestartSec=3
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - [bash, /opt/bootstrap-ismt.sh]
